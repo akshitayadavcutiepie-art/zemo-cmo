@@ -1,3 +1,4 @@
+import {gemini} from './gemini.js';
 import {website,handle,issue} from './website.js';
 import {profile,help,staffAction,upkeep,icon,greeting} from './features.js';
 import {DurableObject} from 'cloudflare:workers';
@@ -20,7 +21,7 @@ export class Community extends DurableObject {
   service(id){
     const config=settings(this.env);
     if(!config||config.guildId!==id||!this.ctx.id.equals(this.env.SERVERS.idFromName(id)))throw Error('Guild mismatch');
-    this.bot??=new Service(this.db,config,discord(this.env.DISCORD_TOKEN),this.env.AI);
+    this.bot??=new Service(this.db,config,discord(this.env.DISCORD_TOKEN),this.env.GEMINI_API_KEY?gemini(this.env.GEMINI_API_KEY):this.env.AI);
     return this.bot;
   }
   async poll(id){
