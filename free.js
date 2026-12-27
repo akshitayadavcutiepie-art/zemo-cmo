@@ -1,3 +1,4 @@
+import {website,handle,issue} from './website.js';
 import {profile,help,staffAction,upkeep,icon,greeting} from './features.js';
 import {DurableObject} from 'cloudflare:workers';
 import page from './page.js';
@@ -34,7 +35,17 @@ export class Community extends DurableObject {
     const {phase,entryEnd,end,next}=round;
     return {phase,entryEnd,end,next};
   }
+  async web(id,act,key,input){
+    const b=this.service(id);
+    return handle({repo:b.repo,member:b.member.bind(b),c:b.c,api:b.api,base:b.base,read:b.read.bind(b),mark:b.mark.bind(b),post:b.post.bind(b),interact:b.interact.bind(b),webConfig:this.env.PROFILE_CONFIG},act,key,input);
+  }
   card(i,origin){
+    if(i.data.name==='link'){
+      if(i.channel_id!==JSON.parse(this.env.PROFILE_CONFIG).channel)return {content:'Use /link in the bots channel.'};
+      const result=issue({uid:i.member.user.id,repo:this.db});
+      result.content+='\n'+origin+'/';
+      return result;
+    }
     return profile(this.service(i.guild_id),i,JSON.parse(this.env.PROFILE_CONFIG),origin);
   }
   async respond(i){
@@ -70,7 +81,11 @@ export default {
     const path=new URL(request.url).pathname;
     if(path.startsWith('/badges/'))return icon(path)||new Response('Not found',{status:404});
     const plasma=settings(env);
-    if(path==='/' && request.method==='GET'){
+    if(plasma){
+      const web=await website(request,env,plasma,new URL(request.url));
+      if(web)return web;
+    }
+    if(path==='/elections' && request.method==='GET'){
       const url=plasma?'https://discord.com/channels/'+plasma.guildId+'/'+plasma.channels.election:'https://discord.com/app';
       return new Response(page.replace('DISCORD_CHANNEL_URL',url),{headers:{'Content-Type':'text/html; charset=utf-8'}});
     }
@@ -93,7 +108,7 @@ export default {
       const p=JSON.parse(env.PROFILE_CONFIG);
       if(i.data.name==='help')return privateReply(help(i,plasma,p));
       if(i.channel_id===p.channel&&['announce','election-start','guest','automod','ban','timeout','bump'].includes(i.data.name))return privateReply('This channel is for member commands only.');
-      if(['xp','daily','bot','badge','balance','birthday','playtime'].includes(i.data.name)){
+      if(['link','xp','daily','bot','badge','balance','birthday','playtime'].includes(i.data.name)){
         try{
           const card=await env.SERVERS.getByName(i.guild_id).card(i,new URL(request.url).origin);
           return Response.json({type:4,data:{...card,flags:64,allowed_mentions:{parse:[]}}});

@@ -9,6 +9,7 @@ const target={...member,required:true},reason=str('reason','Reason for this acti
 const action={...str('action','Action for new messages'),choices:['report','delete','timeout'].map(value=>({name:value,value}))};
 const staff=(name,description,perm,...options)=>({...sub(name,description,...options),default_member_permissions:String(perm)});
 export const additions=[
+ sub('link','Get a private five-minute sign-in code for the Zemo website'),
  sub('bot','Your private member card and guide'),sub('xp','See your XP and next milestone'),
  sub('badge','View your badges or pick another member',member),sub('daily','Claim your daily XP and coins'),
  sub('balance','Check your coins and tokens'),
@@ -38,7 +39,7 @@ export function greeting(i,c,p){
  return i.member.user.id===c.ownerId?'Welcome back, Invader.':has(i.member,p.admins)?'Reclaimer, your update is ready.':has(i.member,p.mods)?'Forerunner, good to see you.':'Namaste! Kya haal hai?';
 }
 export function help(i,c,p){
- return greeting(i,c,p)+'\n**Member commands** in <#'+p.channel+'>\n/bot · /xp · /daily · /balance · /badge [member]\n/birthday · /playtime\n**Server**  /ask · /election · /register · /election-alerts · /elder'+(i.channel_id===c.channels.control&&(i.member.user.id===c.ownerId||has(i.member,[...p.admins,...p.mods]))?'\n**Staff**  /automod · /timeout · /ban · /bump config · /announce':'');
+ return greeting(i,c,p)+'\n**Member commands** in <#'+p.channel+'>\n/bot · /xp · /daily · /balance · /badge [member]\n/birthday · /playtime · /link\n**Server**  /ask · /election · /register · /election-alerts · /elder'+(i.channel_id===c.channels.control&&(i.member.user.id===c.ownerId||has(i.member,[...p.admins,...p.mods]))?'\n**Staff**  /automod · /timeout · /ban · /bump config · /announce':'');
 }
 export function icon(path){
  const name=/^\/badges\/([A-Za-z]+)\.png$/.exec(path)?.[1];
@@ -96,7 +97,7 @@ export function profile(b,i,p,origin,now=Date.now()){
  const balance=(a.coins||0)+' coins · '+(a.tokens||0)+' tokens';
  const progress=xp+' XP · '+a.messages+' qualifying messages this year'+(next?' · '+(next-a.messages)+' to '+next:' · annual goal reached!');
  const title=self?greeting(i,c,p):'Badges for <@'+id+'>';
- const content=[title,note,name==='badge'?'':name==='balance'?balance:progress+'\n'+balance,name==='bot'?'/daily · /badge [member] · /birthday · /playtime · /help':''].filter(Boolean).join('\n');
+ const content=[title,note,name==='badge'?'':name==='balance'?balance:progress+'\n'+balance,name==='bot'?'/daily · /badge [member] · /birthday · /playtime · /link · /help':''].filter(Boolean).join('\n');
  const embeds=['bot','badge'].includes(name)?[...ranks,time].map(n=>({title:n,color:0x7464fa,description:n===time?'Membership · '+[0,30,180,365][tenure.indexOf(n)]+'+ days'+(awards.length?'\n'+awards.join(' · '):''):'Server rank',thumbnail:{url:origin+'/badges/'+n+'.png'}})):[];
  return {content,embeds};
 }
