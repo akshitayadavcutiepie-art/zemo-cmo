@@ -1,3 +1,4 @@
+import {award} from './perks.js';
 import {icons} from './badges.js';
 const int=(name,description,min_value,max_value)=>({name,description,type:4,required:true,min_value,max_value});
 const str=(name,description,max_length=80)=>({name,description,type:3,required:true,min_length:1,max_length});
@@ -97,7 +98,9 @@ export function profile(b,i,p,origin,now=Date.now()){
  const balance=(a.coins||0)+' coins · '+(a.tokens||0)+' tokens';
  const progress=xp+' XP · '+a.messages+' qualifying messages this year'+(next?' · '+(next-a.messages)+' to '+next:' · annual goal reached!');
  const title=self?greeting(i,c,p):'Badges for <@'+id+'>';
- const content=[title,note,name==='badge'?'':name==='balance'?balance:progress+'\n'+balance,name==='bot'?'/daily · /badge [member] · /birthday · /playtime · /link · /help':''].filter(Boolean).join('\n');
+ const tip=name==='bot'?[Number(b.read('perk-error:'+uid))>now-day?'Your perk notice could not be delivered. Ask staff to check Zemo’s access to the bots channel.':'',
+  'Missing progress? /badge shows rank and membership badges. Chat XP counts one message per minute in Chit Chat and Gaming Only. Allow five minutes for updates. Use /elder after six months.'].filter(Boolean).join('\n'):'';
+ const content=[title,note,tip,name==='badge'?'':name==='balance'?balance:progress+'\n'+balance,name==='bot'?'/daily · /badge [member] · /birthday · /playtime · /link · /help':''].filter(Boolean).join('\n');
  const embeds=['bot','badge'].includes(name)?[...ranks,time].map(n=>({title:n,color:0x7464fa,description:n===time?'Membership · '+[0,30,180,365][tenure.indexOf(n)]+'+ days'+(awards.length?'\n'+awards.join(' · '):''):'Server rank',thumbnail:{url:origin+'/badges/'+n+'.png'}})):[];
  return {content,embeds};
 }
@@ -159,6 +162,7 @@ export function credit(b,id,t){
  if(a.year!==year){a.year=year;a.chat=0;a.messages=0;}
  if(a.messages>=5000)return;
  a.last=t;a.chat+=[10,8,6,4,2,1][levels.findIndex(x=>a.messages<x)];a.messages++;a.coins=(a.coins||0)+1;save(b,k,a);
+ if(levels.includes(a.messages))award(b,id,year+'-'+a.messages,a.messages+' messages badge');
 }
 async function scan(b,p,channel,now){
  const k='last-'+channel,after=b.read(k),route='/channels/'+channel+'/messages';

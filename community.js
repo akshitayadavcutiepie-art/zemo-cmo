@@ -1,3 +1,4 @@
+import {award,observe} from './perks.js';
 import {createHash} from 'node:crypto';
 import {renderRound} from './election.js';
 import {model,prompt} from './ai.js';
@@ -164,12 +165,12 @@ export class Service {
       return status==='already'?'Elections are already running.':'Registration posted in <#'+channels.announcements+'>.';
     }finally{this.busy=false;}
   }
-  async maintenance(now=Date.now()){
+  async maintenance(now=Date.now(),p){
     const {guest,elder}=this.c.special;
     const guests=this.repo.db.prepare('SELECT * FROM guests WHERE expires<=? OR granted=0 ORDER BY expires LIMIT 5').all(now);
     for(const row of guests){
       const expired=row.expires<=now;
-      await this.role(row.user,guest,!expired);
+      await this.role(row.user,guest,!expired);if(!expired)award(this,row.user,"guest-"+row.expires,"Chief Guest for seven days");
       if(expired)this.repo.run('DELETE FROM guests WHERE user=? AND expires=?',row.user,row.expires);
       else this.repo.run('UPDATE guests SET granted=1 WHERE user=?',row.user);
     }
@@ -179,8 +180,9 @@ export class Service {
     catch(e){if(e.status===403||e.status===404)this.mark('cursor','0');throw e;}
     let grants=0;
     for(const m of members){
+      observe(this,m,p,now);
       if(!m.user.bot && m.joined_at && now>anniversary(m.joined_at)&&!m.roles.includes(elder)){
-        try{await this.role(m.user.id,elder,true);}catch(e){if(e.status!==403)throw e;console.error('Elder role permission missing');}
+        try{await this.role(m.user.id,elder,true);award(this,m.user.id,"elder","Elder role");}catch(e){if(e.status!==403)throw e;console.error('Elder role permission missing');}
         grants++;
       }
       if(grants>=5){this.mark('cursor',m.user.id);return;}
@@ -225,14 +227,14 @@ export class Service {
         if(!member||member.user.bot)return 'Select a current member.';
         const expires=now+7*86400000;
         this.repo.run('INSERT OR REPLACE INTO guests VALUES(?,?,0)',values.member,expires);
-        await this.role(values.member,c.special.guest,true);
+        await this.role(values.member,c.special.guest,true);award(this,values.member,"guest-"+expires,"Chief Guest for seven days");
         this.repo.run('UPDATE guests SET granted=1 WHERE user=?',values.member);
         return 'Chief Guest expires '+date(expires)+'.';
       }
       case 'elder':{
         const due=anniversary(i.member.joined_at);
         if(!Number.isFinite(due)||now<=due)return 'Elder unlocks after six calendar months of membership.';
-        await this.role(uid,c.special.elder,true);
+        await this.role(uid,c.special.elder,true);award(this,uid,"elder","Elder role");
         return 'Elder unlocked. Thanks for sticking around!';
       }
       case 'announce':

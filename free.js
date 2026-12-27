@@ -1,3 +1,4 @@
+import {deliver} from './perks.js';
 import {gemini} from './gemini.js';
 import {website,handle,issue} from './website.js';
 import {profile,help,staffAction,upkeep,icon,greeting} from './features.js';
@@ -26,7 +27,7 @@ export class Community extends DurableObject {
   }
   async poll(id){
     const bot=this.service(id);
-    for(const task of [()=>bot.register(settings(this.env).application.id),()=>bot.advance(),()=>bot.maintenance(),()=>upkeep(bot,JSON.parse(this.env.PROFILE_CONFIG))]){
+    for(const task of [()=>bot.register(settings(this.env).application.id),()=>bot.advance(),()=>bot.maintenance(Date.now(),JSON.parse(this.env.PROFILE_CONFIG)),()=>upkeep(bot,JSON.parse(this.env.PROFILE_CONFIG)),()=>deliver(bot,JSON.parse(this.env.PROFILE_CONFIG))]){
       try{await task();}catch(e){report(e);}
     }
   }
@@ -69,7 +70,7 @@ export class Community extends DurableObject {
         }else content=await bot.interact(i);
       }
     }
-    catch(e){report(e);content='Zemo could not finish that request. Check channel access and role order.';}
+    catch(e){report(e);content=e.status===429?'Discord is busy. Please retry in a few minutes.':e.status===403&&['elder','guest'].includes(i.data.name)?'Role assignment failed. Ask staff to check Manage Roles and move Zemo above the requested role.':'Zemo could not finish that request. Check channel access and role order.';}
     const send=()=>bot.api('/webhooks/'+settings(this.env).application.id+'/'+i.token+'/messages/@original','PATCH',{content,allowed_mentions:{parse:[]}});
     try{await send();}catch(e){
       if(e.status!==429||e.delay>4500)throw e;
