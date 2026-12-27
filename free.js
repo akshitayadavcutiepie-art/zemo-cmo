@@ -1,3 +1,4 @@
+import {profile,help,staffAction,upkeep,icon,greeting} from './features.js';
 import {DurableObject} from 'cloudflare:workers';
 import page from './page.js';
 
@@ -23,7 +24,7 @@ export class Community extends DurableObject {
   }
   async poll(id){
     const bot=this.service(id);
-    for(const task of [()=>bot.register(settings(this.env).application.id),()=>bot.advance(),()=>bot.maintenance()]){
+    for(const task of [()=>bot.register(settings(this.env).application.id),()=>bot.advance(),()=>bot.maintenance(),()=>upkeep(bot,JSON.parse(this.env.PROFILE_CONFIG))]){
       try{await task();}catch(e){report(e);}
     }
   }
@@ -33,6 +34,9 @@ export class Community extends DurableObject {
     const {phase,entryEnd,end,next}=round;
     return {phase,entryEnd,end,next};
   }
+  card(i,origin){
+    return profile(this.service(i.guild_id),i,JSON.parse(this.env.PROFILE_CONFIG),origin);
+  }
   async respond(i){
     const bot=this.service(i.guild_id);
     const seen='interaction-'+i.id;
@@ -40,14 +44,31 @@ export class Community extends DurableObject {
     bot.mark(seen,Date.now());
     this.db.run("DELETE FROM marks WHERE key LIKE 'interaction-%' AND CAST(value AS INTEGER)<?",Date.now()-600000);
     let content;
-    try{content=await bot.interact(i);}
+    try{
+      const p=JSON.parse(this.env.PROFILE_CONFIG);
+      content=await staffAction(bot,i,p);
+      if(content===null){
+        if(i.data.name==='ask'){
+          let timer;
+          try{
+            content=await Promise.race([bot.interact(i),new Promise(resolve=>{timer=setTimeout(()=>resolve('AI took too long. Try a shorter question.'),12000);})]);
+            content=greeting(i,bot.c,p)+'\n'+content;
+          }finally{clearTimeout(timer);}
+        }else content=await bot.interact(i);
+      }
+    }
     catch(e){report(e);content='Zemo could not finish that request. Check channel access and role order.';}
-    await bot.api('/webhooks/'+settings(this.env).application.id+'/'+i.token+'/messages/@original','PATCH',{content,allowed_mentions:{parse:[]}});
+    const send=()=>bot.api('/webhooks/'+settings(this.env).application.id+'/'+i.token+'/messages/@original','PATCH',{content,allowed_mentions:{parse:[]}});
+    try{await send();}catch(e){
+      if(e.status!==429||e.delay>4500)throw e;
+      await new Promise(r=>setTimeout(r,e.delay+150));await send();
+    }
   }
 }
 export default {
   async fetch(request,env,ctx){
     const path=new URL(request.url).pathname;
+    if(path.startsWith('/badges/'))return icon(path)||new Response('Not found',{status:404});
     const plasma=settings(env);
     if(path==='/' && request.method==='GET'){
       const url=plasma?'https://discord.com/channels/'+plasma.guildId+'/'+plasma.channels.election:'https://discord.com/app';
@@ -67,6 +88,18 @@ export default {
     if(i.type===1)return Response.json({type:1});
     if(!env.DISCORD_TOKEN||i.guild_id!==plasma.guildId||!i.member?.user)return privateReply('Zemo is awaiting server setup.');
     if(![2,3].includes(i.type))return privateReply('Use a Zemo command.');
+    if(i.type===2){
+      if(!env.PROFILE_CONFIG)return privateReply('Member setup is incomplete.');
+      const p=JSON.parse(env.PROFILE_CONFIG);
+      if(i.data.name==='help')return privateReply(help(i,plasma,p));
+      if(i.channel_id===p.channel&&['announce','election-start','guest','automod','ban','timeout','bump'].includes(i.data.name))return privateReply('This channel is for member commands only.');
+      if(['xp','daily','bot','badge','balance','birthday','playtime'].includes(i.data.name)){
+        try{
+          const card=await env.SERVERS.getByName(i.guild_id).card(i,new URL(request.url).origin);
+          return Response.json({type:4,data:{...card,flags:64,allowed_mentions:{parse:[]}}});
+        }catch(e){report(e);return privateReply('Profile unavailable. Please retry.');}
+      }
+    }
     ctx.waitUntil(env.SERVERS.getByName(i.guild_id).respond(i).catch(report));
     return Response.json({type:5,data:{flags:64}});
   },

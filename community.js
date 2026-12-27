@@ -15,8 +15,9 @@ export function anniversary(joined){
   return d.getTime();
 }
 export function discord(token,request=fetch){
-  return async(path,method='GET',data)=>{
+  return async(path,method='GET',data,audit)=>{
     const headers={'Content-Type':'application/json'};
+    if(audit)headers['X-Audit-Log-Reason']=encodeURIComponent(audit).slice(0,510).replace(/%[0-9A-F]?$/,'');
     if(!path.startsWith('/webhooks/'))headers.Authorization='Bot '+token;
     const response=await request('https://discord.com/api/v10'+path,{
       method,headers,body:JSON.stringify(data),redirect:'manual',signal:AbortSignal.timeout(10000)
@@ -173,11 +174,13 @@ export class Service {
       else this.repo.run('UPDATE guests SET granted=1 WHERE user=?',row.user);
     }
     if(Number(this.read('scan')||0)>now)return;
-    const members=await this.api(this.base+'/members?limit=100&after='+(this.read('cursor')||'0'));
+    let members;
+    try{members=await this.api(this.base+'/members?limit=100&after='+(this.read('cursor')||'0'));}
+    catch(e){if(e.status===403||e.status===404)this.mark('cursor','0');throw e;}
     let grants=0;
     for(const m of members){
       if(!m.user.bot && m.joined_at && now>anniversary(m.joined_at)&&!m.roles.includes(elder)){
-        await this.role(m.user.id,elder,true);
+        try{await this.role(m.user.id,elder,true);}catch(e){if(e.status!==403)throw e;console.error('Elder role permission missing');}
         grants++;
       }
       if(grants>=5){this.mark('cursor',m.user.id);return;}
