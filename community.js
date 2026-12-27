@@ -21,6 +21,12 @@ export function discord(token,request=fetch){
     const response=await request('https://discord.com/api/v10'+path,{
       method,headers,body:JSON.stringify(data),redirect:'manual',signal:AbortSignal.timeout(10000)
     });
+    if(response.status===429){
+      const info=await response.json().catch(()=>null);
+      const seconds=Number(info?.retry_after || response.headers.get('Retry-After'));
+      const delay=Number.isFinite(seconds)&&seconds>0?Math.ceil(seconds*1000):300000;
+      throw Object.assign(Error('Discord rate limit'),{status:429,delay});
+    }
     if(!response.ok)throw Object.assign(Error('Discord HTTP '+response.status),{status:response.status});
     return response.status===204?null:response.json();
   };
@@ -46,9 +52,29 @@ export class Service {
   async register(app){
     const version=createHash('sha256').update(JSON.stringify(freeCommands)).digest('hex');
     if(this.read('commands')===version)return;
-    for(const command of freeCommands)
-      await this.api('/applications/'+app+this.base+'/commands','POST',command);
-    this.mark('commands',version);
+    if(Number(this.read('register-after'))>Date.now()||this.registering)return;
+    this.registering=true;
+    try{
+      const route='/applications/'+app+this.base+'/commands';
+      const existing=await this.api(route);
+      const matches=(want,got)=>{
+        if(Array.isArray(want))return Array.isArray(got??[])&&want.length===(got??[]).length&&want.every((v,i)=>matches(v,got[i]));
+        if(want&&typeof want==='object')return Object.entries(want).every(([k,v])=>matches(v,got?.[k]));
+        return want===(got??(want===false?false:undefined));
+      };
+      for(const command of freeCommands){
+        const mark='registered-'+command.name;
+        if(this.read(mark)===version)continue;
+        if(!existing.some(item=>matches(command,item)))await this.api(route,'POST',command);
+        this.mark(mark,version);
+      }
+      this.mark('commands',version);
+      console.log('Guild commands synchronized',freeCommands.length);
+    }catch(error){
+      if(error.status===429)this.mark('register-after',Date.now()+error.delay+1000);
+      console.error('Command registration failed',error.status??error.name);
+      throw error;
+    }finally{this.registering=false;}
   }
   async post(channel,payload,key){
     const nonce=createHash('sha256').update([this.c.guildId,channel,key].join(':')).digest('hex').slice(0,24);
