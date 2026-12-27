@@ -19,7 +19,7 @@ export function discord(token,request=fetch){
     const headers={'Content-Type':'application/json'};
     if(!path.startsWith('/webhooks/'))headers.Authorization='Bot '+token;
     const response=await request('https://discord.com/api/v10'+path,{
-      method,headers,body:JSON.stringify(data),redirect:'error',signal:AbortSignal.timeout(10000)
+      method,headers,body:JSON.stringify(data),redirect:'manual',signal:AbortSignal.timeout(10000)
     });
     if(!response.ok)throw Object.assign(Error('Discord HTTP '+response.status),{status:response.status});
     return response.status===204?null:response.json();
