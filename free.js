@@ -1,5 +1,5 @@
 import {deliver} from './perks.js';
-import {gemini} from './gemini.js';
+import {gemini,checkGemini} from './gemini.js';
 import {website,handle,issue} from './website.js';
 import {profile,help,staffAction,upkeep,icon,greeting} from './features.js';
 import {DurableObject} from 'cloudflare:workers';
@@ -27,7 +27,7 @@ export class Community extends DurableObject {
   }
   async poll(id){
     const bot=this.service(id);
-    for(const task of [()=>bot.register(settings(this.env).application.id),()=>bot.advance(),()=>bot.maintenance(Date.now(),JSON.parse(this.env.PROFILE_CONFIG)),()=>upkeep(bot,JSON.parse(this.env.PROFILE_CONFIG)),()=>deliver(bot,JSON.parse(this.env.PROFILE_CONFIG))]){
+    for(const task of [()=>checkGemini(bot,this.env.GEMINI_API_KEY),()=>bot.register(settings(this.env).application.id),()=>bot.advance(),()=>bot.maintenance(Date.now(),JSON.parse(this.env.PROFILE_CONFIG)),()=>upkeep(bot,JSON.parse(this.env.PROFILE_CONFIG)),()=>deliver(bot,JSON.parse(this.env.PROFILE_CONFIG))]){
       try{await task();}catch(e){report(e);}
     }
   }

@@ -242,9 +242,20 @@ export class Service {
         await this.post(c.channels.announcements,{content:values.message},i.id);
         return 'Announcement posted.';
       case 'ask':{
-        if(!c.ai.enabled||!this.repo.reserveAI(uid,c.ai))return 'AI is unavailable or today’s limit has been reached.';
-        const reply=await this.ai.run(model,{messages:prompt(values.question,values.language),max_tokens:450,chat_template_kwargs:{enable_thinking:false}});
-        return (reply.choices?.[0]?.message?.content||reply.response||'Try again later.').slice(0,1900);
+        if(!c.ai.enabled)return 'AI is disabled for this server.';
+        const at=Date.now();
+        if(!this.repo.reserveAI(uid,c.ai,at))return 'Daily AI limit reached. Allowance resets at 5:30 AM IST.';
+        try{
+          const reply=await this.ai.run(model,{messages:prompt(values.question,values.language),max_tokens:750,chat_template_kwargs:{enable_thinking:false}});
+          return (reply.choices?.[0]?.message?.content||reply.response||'Try again later.').slice(0,1900);
+        }catch(e){
+          for(const k of [uid,'server'])this.repo.run('UPDATE ai_usage SET count=max(0,count-1) WHERE key=? AND day=?',k,Math.floor(at/86400000));
+          console.error('AI reply failed',e.status||0,e.reason||e.name);
+          if(e.status===429)return 'Gemini is at its request limit. Please try again later.';
+          if([400,401,403,404].includes(e.status))return 'Gemini access failed. Ask the server owner to check the AI key and model.';
+          if(e.reason==='SAFETY')return 'Please rephrase your question.';
+          return 'Gemini could not reply in time. Try a shorter question. This attempt did not count toward your daily limit.';
+        }
       }
       default:return 'Zemo • /register, /election, /election-alerts, /elder and /ask. Staff can use /announce. Owner commands include /guest and /election-start.';
     }
