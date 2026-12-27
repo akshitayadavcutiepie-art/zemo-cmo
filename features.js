@@ -1,4 +1,5 @@
 import {award} from './perks.js';
+import {createHash} from 'node:crypto';
 import {icons} from './badges.js';
 const int=(name,description,min_value,max_value)=>({name,description,type:4,required:true,min_value,max_value});
 const str=(name,description,max_length=80)=>({name,description,type:3,required:true,min_length:1,max_length});
@@ -24,6 +25,10 @@ export const additions=[
  group('attachment',sub('config','Attachment filter',flag,action)),
  group('censor',sub('add','Block a literal phrase',str('phrase','Literal phrase')),sub('display','Show current phrases'),sub('clear','Clear Zemo phrases')),
  group('spam',sub('config','Flag rapid messages and repeated mentions',flag,action)),
+ group('invites',sub('config','Discord invitation links',flag,action)),
+ group('duplicates',sub('config','Three matching posts in 30 seconds',flag,action)),
+ group('mentions',sub('limit','Unique mentions per message. Zero disables',int('count','Default 5. Zero disables',0,50),action)),
+ sub('test','Preview one message privately without taking action',str('sample','Sample text',500)),
  sub('status','Review rules and polling health'))];
 
 const profiles=['bot','xp','badge','balance','daily','birthday','playtime'];
@@ -119,23 +124,30 @@ export async function staffAction(b,i,p,now=Date.now()){
   return v.hours?'Staff reminder every '+v.hours+' hours. No automatic bumps.':'Reminder disabled.';
  }
  if(name==='automod'){
-  const r=load(b,'rules');r.words??=[];
+  const r=rulesFor(b);
   switch(cmd){
    case 'automod caps limit':r.percent=v.percent;break;
    case 'automod caps punishment':r.caps=v.action;break;
    case 'automod attachment config':r.attachment=v.enabled?v.action:null;break;
    case 'automod spam config':r.spam=v.enabled?v.action:null;break;
+   case 'automod invites config':r.invites=v.enabled?v.action:null;break;
+   case 'automod duplicates config':r.duplicates=v.enabled?v.action:null;break;
+   case 'automod mentions limit':r.limit=v.count;r.mentions=v.action;break;
+   case 'automod test':{
+    const hit=detect(r,{content:v.sample},1);
+    return 'Private preview • '+(hit?hit.join(' → '):'No single-message rule matched.')+'\nNo action taken. Rate and repeat checks require multiple posts.';
+   }
    case 'automod censor clear':r.words=[];break;
    case 'automod censor display':return r.words.join(' · ')||'No censored phrases.';
    case 'automod censor add':{
-    const phrase=v.phrase.trim().toLowerCase();
+    const phrase=normalize(v.phrase);
     if(!phrase||r.words.length>=20)return 'Provide a phrase. Maximum 20.';
     if(!r.words.includes(phrase))r.words.push(phrase);
     break;
    }
   }
   save(b,'rules',r);
-  return 'Chit Chat + Gaming Only · checked every 5 minutes\nCaps '+(r.percent?r.percent+'% · '+(r.caps||'report'):'off')+' · attachments '+(r.attachment||'off')+' · spam '+(r.spam||'off')+' · censor reports '+r.words.length+'\n'+(b.read('health')||'Waiting for scan.');
+  return '**🛡️ ZEMO  /  AutoMod**\nChit Chat + Gaming Only · every 5 minutes\nCaps '+(r.percent?r.percent+'% · '+(r.caps||'report'):'off')+' · attachments '+(r.attachment||'off')+' · spam '+(r.spam||'off')+' · censor reports '+r.words.length+'\nInvites '+(r.invites||'off')+' · duplicates '+(r.duplicates||'off')+' · mentions '+(r.limit?r.limit+'+ '+r.mentions:'off')+'\n'+(b.read('health')||'Waiting for scan.');
  }
  if(!allowed(i.app_permissions,actionPerm[name]))return 'Zemo lacks the required Discord permission.';
  if(name==='ban'&&v.confirm!==v.member)return 'Confirmation did not match the member ID.';
@@ -149,12 +161,19 @@ export async function staffAction(b,i,p,now=Date.now()){
  else await b.api(b.base+'/members/'+v.member,'PATCH',{communication_disabled_until:new Date(now+v.minutes*60000).toISOString()},reason);
  return 'Completed '+name+' for <@'+v.member+'>.';
 }
-export function detect(r,m,count){
+const normalize=text=>text.normalize('NFKC').replace(/[\u200b-\u200f\ufeff]/g,'').trim().toLowerCase().replace(/\s+/g,' ');
+const rulesFor=b=>({invites:'report',duplicates:'report',limit:5,mentions:'report',words:[],...load(b,'rules')});
+export function detect(r,m,count,repeats=1){
  const text=m.content||'',letters=text.match(/\p{L}/gu)||[];
  if(r.spam&&(count>=6||(m.mentions?.length||0)+(m.mention_roles?.length||0)>=5))return ['spam',r.spam];
  if(r.attachment&&m.attachments?.length)return ['attachment',r.attachment];
  if(r.percent&&letters.length>=12&&(text.match(/\p{Lu}/gu)||[]).length*100>=r.percent*letters.length)return ['caps',r.caps||'report'];
- if(r.words?.some(w=>text.toLowerCase().includes(w)))return ['censor','report'];
+ const clean=normalize(text);
+ const ids=new Set([...(m.mentions||[]).map(u=>u.id),...(m.mention_roles||[]),...Array.from(clean.matchAll(/<@[!&]?(\d{17,20})>/g),x=>x[1])]);
+ if(r.limit&&ids.size>=r.limit)return ['mentions',r.mentions||'report'];
+ if(r.duplicates&&repeats>=3)return ['duplicates',r.duplicates];
+ if(r.invites&&/(?:^|[^a-z0-9.-])(?:www\.)?(?:discord\.gg\/|discord(?:app)?\.com\/invite\/)[\w-]+/i.test(clean))return ['invites',r.invites];
+ if(r.words?.some(w=>clean.includes(normalize(w))))return ['censor','report'];
 }
 export function credit(b,id,t){
  const k='score-'+id,a=load(b,k),year=new Date(t+shift).getUTCFullYear();
@@ -168,7 +187,7 @@ async function scan(b,p,channel,now){
  const k='last-'+channel,after=b.read(k),route='/channels/'+channel+'/messages';
  const list=await b.api(route+(after?'?limit=100&after='+after:'?limit=1'));
  if(!after){b.mark(k,list[0]?.id||String((BigInt(now)-1420070400000n)<<22n));return 'ready';}
- const rules=load(b,'rules'),recent=new Map(),reports=[];
+ const rules=rulesFor(b),windowKey='recent-'+channel,recent=load(b,windowKey).events||[],reports=[];
  let actions=0,contentSeen=false;
  for(const m of list.reverse()){
   if(BigInt(m.id)<=BigInt(b.read(k)))continue;
@@ -177,9 +196,13 @@ async function scan(b,p,channel,now){
   const uid=m.author.id,t=Date.parse(m.timestamp);
   if(!Number.isFinite(t))continue;
   if(m.content||m.attachments?.length)contentSeen=true;
-  const times=(recent.get(uid)||[]).filter(x=>t-x<10000);times.push(t);recent.set(uid,times);
-  const hit=detect(rules,m,times.length);
-  if(!hit){credit(b,uid,t);continue;}
+  const clean=normalize(m.content||'');
+  const digest=clean.length>=6?createHash('sha256').update(clean).digest('hex').slice(0,24):null;
+  recent.push([uid,t,digest]);
+  const own=recent.filter(([u,at])=>u===uid&&at<=t&&t-at<30000);
+  const hit=detect(rules,m,own.filter(([,at])=>t-at<10000).length,digest?own.filter(([, ,h])=>digest===h).length:0);
+  if(!hit||hit[1]==='report'&&['invites','duplicates','mentions'].includes(hit[0]))credit(b,uid,t);
+  if(!hit)continue;
   if(uid===b.c.ownerId||actions>=4||now-t>600000)continue;
   actions++;
   const [kind,action]=hit;
@@ -187,11 +210,14 @@ async function scan(b,p,channel,now){
    const member=await b.member(uid);
    if(!member||has(member,[...p.mods,...p.admins]))continue;
    if(action==='delete')await b.api(route+'/'+m.id,'DELETE',undefined,'Zemo '+kind);
-   if(action==='timeout'&&!(Date.parse(member.communication_disabled_until)>now))await b.api(b.base+'/members/'+uid,'PATCH',{communication_disabled_until:new Date(now+300000).toISOString()},'Zemo '+kind);
-   reports.push(kind+' · '+action+' · <@'+uid+'> · message '+m.id);
+   const active=action==='timeout'&&Date.parse(member.communication_disabled_until)>now;
+   if(action==='timeout'&&!active)await b.api(b.base+'/members/'+uid,'PATCH',{communication_disabled_until:new Date(now+300000).toISOString()},'Zemo '+kind);
+   reports.push('**'+kind+'** · '+(active?'already timed out':action)+' · <@'+uid+'> · [message](https://discord.com/channels/'+b.c.guildId+'/'+channel+'/'+m.id+')');
   }catch(e){reports.push(kind+' · failed '+(e.status||e.name)+' · '+m.id);}
  }
- if(reports.length)await b.post(b.c.channels.control,{content:'AutoMod · <#'+channel+'>\n'+reports.join('\n')},'mod-'+channel+'-'+b.read(k));
+ const last=recent.at(-1)?.[1]||now;
+ save(b,windowKey,{events:recent.filter(([,at])=>(list.length===100?last:now)-at<30000).slice(-200)});
+ if(reports.length)await b.post(b.c.channels.control,{content:'### 🛡️ ZEMO  /  AutoMod\n<#'+channel+'> · <t:'+Math.floor(now/1000)+':R>\n'+reports.join('\n')},'mod-'+channel+'-'+b.read(k));
  return list.length&&!contentSeen?'No visible text. Check Message Content intent.':'OK';
 }
 export async function upkeep(b,p,now=Date.now()){

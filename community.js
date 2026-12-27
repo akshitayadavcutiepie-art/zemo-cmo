@@ -239,7 +239,11 @@ export class Service {
       }
       case 'announce':
         if(i.channel_id!==c.channels.control||!(owner||i.member.roles.some(id=>c.staff.admins.includes(id))))return 'Admin only in the staff channel.';
-        await this.post(c.channels.announcements,{content:values.message},i.id);
+        await this.post(c.channels.announcements,{content:[
+          '## ✦  ZEMO  ┃  Server bulletin',
+          '-# '+(owner?'Owner':'Server team')+'  •  <t:'+Math.floor(now/1000)+':f>',
+          '',values.message,'','-# ◇  Open /help for server commands'
+        ].join('\n')},i.id);
         return 'Announcement posted.';
       case 'ask':{
         if(!c.ai.enabled)return 'AI is disabled for this server.';
