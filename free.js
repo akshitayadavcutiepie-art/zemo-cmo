@@ -1,4 +1,5 @@
 import {deliver} from './perks.js';
+import {dashboard,scheduleAI,sweep,nextCleanup,publicRooms} from './purge.js';
 import {gemini,checkGemini} from './gemini.js';
 import {website,handle,issue} from './website.js';
 import {profile,help,staffAction,upkeep,icon,greeting} from './features.js';
@@ -25,11 +26,25 @@ export class Community extends DurableObject {
     this.bot??=new Service(this.db,config,discord(this.env.DISCORD_TOKEN),this.env.GEMINI_API_KEY?gemini(this.env.GEMINI_API_KEY):this.env.AI);
     return this.bot;
   }
+  async arm(bot){
+    const due=nextCleanup(bot);
+    if(!due)return;
+    const pending=await this.ctx.storage.getAlarm();
+    const at=Math.max(Date.now()+2000,due);
+    if(!pending||pending>at)await this.ctx.storage.setAlarm(at);
+  }
+  async alarm(){
+    const bot=this.service(settings(this.env).guildId);
+    await sweep(bot,JSON.parse(this.env.PROFILE_CONFIG),this.env.DISCORD_TOKEN);
+    await this.arm(bot);
+  }
   async poll(id){
     const bot=this.service(id);
+    try{await this.alarm();}catch(e){report(e);}
     for(const task of [()=>checkGemini(bot,this.env.GEMINI_API_KEY),()=>bot.register(settings(this.env).application.id),()=>bot.advance(),()=>bot.maintenance(Date.now(),JSON.parse(this.env.PROFILE_CONFIG)),()=>upkeep(bot,JSON.parse(this.env.PROFILE_CONFIG)),()=>deliver(bot,JSON.parse(this.env.PROFILE_CONFIG))]){
       try{await task();}catch(e){report(e);}
     }
+    await this.arm(bot);
   }
   status(){
     const round=JSON.parse(this.db.get('SELECT data FROM election WHERE singleton=1')?.data??'null');
@@ -59,7 +74,8 @@ export class Community extends DurableObject {
     let content;
     try{
       const p=JSON.parse(this.env.PROFILE_CONFIG);
-      content=await staffAction(bot,i,p);
+      if(i.data.name==='purge'||i.data.custom_id?.startsWith('purge:'))content=await dashboard(bot,p,i);
+      else content=await staffAction(bot,i,p);
       if(content===null){
         if(i.data.name==='ask'){
           let timer;
@@ -71,10 +87,16 @@ export class Community extends DurableObject {
       }
     }
     catch(e){report(e);content=e.status===429?'Discord is busy. Please retry in a few minutes.':e.status===403&&['elder','guest'].includes(i.data.name)?'Role assignment failed. Ask staff to check Manage Roles and move Zemo above the requested role.':'Zemo could not finish that request. Check channel access and role order.';}
-    const send=()=>bot.api('/webhooks/'+settings(this.env).application.id+'/'+i.token+'/messages/@original','PATCH',{content,allowed_mentions:{parse:[]}});
+    const send=()=>bot.api('/webhooks/'+settings(this.env).application.id+'/'+i.token+'/messages/@original','PATCH',{...(typeof content==='string'?{content}:content),allowed_mentions:{parse:[]}});
     try{await send();}catch(e){
       if(e.status!==429||e.delay>4500)throw e;
       await new Promise(r=>setTimeout(r,e.delay+150));await send();
+    }
+    if(i.data.name==='ask'){
+      if((await publicRooms(bot)).has(i.channel_id)){
+        scheduleAI(bot,null,i,this.env.DISCORD_TOKEN);
+        await this.arm(bot);
+      }
     }
   }
 }
@@ -109,7 +131,7 @@ export default {
       if(!env.PROFILE_CONFIG)return privateReply('Member setup is incomplete.');
       const p=JSON.parse(env.PROFILE_CONFIG);
       if(i.data.name==='help')return privateReply(help(i,plasma,p));
-      if(i.channel_id===p.channel&&['announce','election-start','guest','automod','ban','timeout','bump'].includes(i.data.name))return privateReply('This channel is for member commands only.');
+      if(i.channel_id===p.channel&&['announce','election-start','guest','automod','ban','timeout','bump','purge'].includes(i.data.name))return privateReply('This channel is for member commands only.');
       if(['link','xp','daily','bot','badge','balance','birthday','playtime'].includes(i.data.name)){
         try{
           const card=await env.SERVERS.getByName(i.guild_id).card(i,new URL(request.url).origin);

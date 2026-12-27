@@ -1,5 +1,6 @@
 import {award} from './perks.js';
 import {createHash} from 'node:crypto';
+import {publicRooms,scheduleNotice} from './purge.js';
 import {icons} from './badges.js';
 const int=(name,description,min_value,max_value)=>({name,description,type:4,required:true,min_value,max_value});
 const str=(name,description,max_length=80)=>({name,description,type:3,required:true,min_length:1,max_length});
@@ -20,7 +21,7 @@ export const additions=[
  staff('timeout','Timeout a lower-ranked member',1099511627776,target,int('minutes','Minutes',1,40320),reason),
  staff('ban','Ban a lower-ranked member',4,target,reason,str('confirm','Type the selected member ID to confirm',20)),
  staff('bump','Optional reminder in the staff channel',32,sub('config','Set reminder interval or zero to disable',int('hours','0 disables reminders',0,168))),
- staff('automod','Manage rules in monitored public chats',32,
+ staff('automod','Manage AutoMod and review public channel coverage',32,
  group('caps',sub('limit','Uppercase percentage, 0 disables',int('percent','Minimum 12 letters',0,100)),sub('punishment','Report, delete or timeout for five minutes',action)),
  group('attachment',sub('config','Attachment filter',flag,action)),
  group('censor',sub('add','Block a literal phrase',str('phrase','Literal phrase')),sub('display','Show current phrases'),sub('clear','Clear Zemo phrases')),
@@ -45,7 +46,7 @@ export function greeting(i,c,p){
  return i.member.user.id===c.ownerId?'Welcome back, Invader.':has(i.member,p.admins)?'Reclaimer, your update is ready.':has(i.member,p.mods)?'Forerunner, good to see you.':'Namaste! Kya haal hai?';
 }
 export function help(i,c,p){
- return greeting(i,c,p)+'\n**Member commands** in <#'+p.channel+'>\n/bot · /xp · /daily · /balance · /badge [member]\n/birthday · /playtime · /link\n**Server**  /ask · /election · /register · /election-alerts · /elder'+(i.channel_id===c.channels.control&&(i.member.user.id===c.ownerId||has(i.member,[...p.admins,...p.mods]))?'\n**Staff**  /automod · /timeout · /ban · /bump config · /announce':'');
+ return greeting(i,c,p)+'\n**Member commands** in <#'+p.channel+'>\n/bot · /xp · /daily · /balance · /badge [member]\n/birthday · /playtime · /link\n**Server**  /ask · /election · /register · /election-alerts · /elder'+(i.channel_id===c.channels.control&&(i.member.user.id===c.ownerId||has(i.member,[...p.admins,...p.mods]))?'\n**Staff**  /purge · /automod · /timeout · /ban · /bump config · /announce':'');
 }
 export function icon(path){
  const name=/^\/badges\/([A-Za-z]+)\.png$/.exec(path)?.[1];
@@ -147,7 +148,7 @@ export async function staffAction(b,i,p,now=Date.now()){
    }
   }
   save(b,'rules',r);
-  return '**🛡️ ZEMO  /  AutoMod**\nChit Chat + Gaming Only · every 5 minutes\nCaps '+(r.percent?r.percent+'% · '+(r.caps||'report'):'off')+' · attachments '+(r.attachment||'off')+' · spam '+(r.spam||'off')+' · censor reports '+r.words.length+'\nInvites '+(r.invites||'off')+' · duplicates '+(r.duplicates||'off')+' · mentions '+(r.limit?r.limit+'+ '+r.mentions:'off')+'\n'+(b.read('health')||'Waiting for scan.');
+  return '**🛡️ ZEMO  /  AutoMod**\nChit Chat + Gaming Only every 5 min. Other public chats rotate in report-only mode.\nCaps '+(r.percent?r.percent+'% · '+(r.caps||'report'):'off')+' · attachments '+(r.attachment||'off')+' · spam '+(r.spam||'off')+' · censor reports '+r.words.length+'\nInvites '+(r.invites||'off')+' · duplicates '+(r.duplicates||'off')+' · mentions '+(r.limit?r.limit+'+ '+r.mentions:'off')+'\n'+(b.read('health')||'Waiting for scan.');
  }
  if(!allowed(i.app_permissions,actionPerm[name]))return 'Zemo lacks the required Discord permission.';
  if(name==='ban'&&v.confirm!==v.member)return 'Confirmation did not match the member ID.';
@@ -183,15 +184,24 @@ export function credit(b,id,t){
  a.last=t;a.chat+=[10,8,6,4,2,1][levels.findIndex(x=>a.messages<x)];a.messages++;a.coins=(a.coins||0)+1;save(b,k,a);
  if(levels.includes(a.messages))award(b,id,year+'-'+a.messages,a.messages+' messages badge');
 }
-async function scan(b,p,channel,now){
+async function scan(b,p,channel,now,primary=true){
  const k='last-'+channel,after=b.read(k),route='/channels/'+channel+'/messages';
- const list=await b.api(route+(after?'?limit=100&after='+after:'?limit=1'));
- if(!after){b.mark(k,list[0]?.id||String((BigInt(now)-1420070400000n)<<22n));return 'ready';}
+ const list=await b.api(route+(after?'?limit=100&after='+after:'?limit=25'));
+ if(!after){
+  b.mark(k,list[0]?.id||String((BigInt(now)-1420070400000n)<<22n));
+  if(b.c.application)for(const m of list)if(m.author?.id===b.c.application.id&&Date.parse(m.timestamp)>now-3600000)scheduleNotice(b,{channel},m,Date.parse(m.timestamp));
+  return 'ready';
+ }
  const rules=rulesFor(b),windowKey='recent-'+channel,recent=load(b,windowKey).events||[],reports=[];
  let actions=0,contentSeen=false;
  for(const m of list.reverse()){
   if(BigInt(m.id)<=BigInt(b.read(k)))continue;
   b.mark(k,m.id);
+  if(b.c.application&&m.author.id===b.c.application.id){
+   if(!b.read('clean:'+m.id)&&Date.parse(m.timestamp)>now-86400000)scheduleNotice(b,{channel},m,Date.parse(m.timestamp));
+   continue;
+  }
+  if(!primary&&channel===p.channel)continue;
   if(m.author.bot||m.webhook_id||![0,19].includes(m.type))continue;
   const uid=m.author.id,t=Date.parse(m.timestamp);
   if(!Number.isFinite(t))continue;
@@ -201,11 +211,11 @@ async function scan(b,p,channel,now){
   recent.push([uid,t,digest]);
   const own=recent.filter(([u,at])=>u===uid&&at<=t&&t-at<30000);
   const hit=detect(rules,m,own.filter(([,at])=>t-at<10000).length,digest?own.filter(([, ,h])=>digest===h).length:0);
-  if(!hit||hit[1]==='report'&&['invites','duplicates','mentions'].includes(hit[0]))credit(b,uid,t);
+  if(primary&&(!hit||hit[1]==='report'&&['invites','duplicates','mentions'].includes(hit[0])))credit(b,uid,t);
   if(!hit)continue;
   if(uid===b.c.ownerId||actions>=4||now-t>600000)continue;
   actions++;
-  const [kind,action]=hit;
+  const [kind,action]=primary?hit:[hit[0],'report'];
   try{
    const member=await b.member(uid);
    if(!member||has(member,[...p.mods,...p.admins]))continue;
@@ -225,8 +235,16 @@ export async function upkeep(b,p,now=Date.now()){
  b.scanning=true;
  try{
   const health=[];
-  for(const ch of new Set([b.c.channels.chitChat,b.c.channels.gaming].filter(x=>x&&x!==p.channel&&x!==b.c.channels.control))){
-   try{health.push('<#'+ch+'> '+await scan(b,p,ch,now));}
+  const original=new Set([b.c.channels.chitChat,b.c.channels.gaming].filter(x=>x&&x!==p.channel&&x!==b.c.channels.control));
+  const rooms=b.c.application?await publicRooms(b):original;
+  const primary=[...original].filter(ch=>rooms.has(ch));
+  const others=[...rooms].filter(ch=>!original.has(ch)&&ch!==b.c.channels.control).sort();
+  const offset=Number(b.read('room-offset')||0)%Math.max(1,others.length);
+  const batch=others.slice(offset).concat(others.slice(0,offset)).slice(0,6);
+  b.mark('room-offset',(offset+batch.length)%Math.max(1,others.length));
+  health.push(rooms.size+' public rooms · '+batch.length+' additional rooms this pass');
+  for(const ch of [...primary,...batch]){
+   try{health.push('<#'+ch+'> '+await scan(b,p,ch,now,original.has(ch)));}
    catch(e){health.push('<#'+ch+'> failed '+(e.status||e.name));console.error('Chat scan failed',e.status||e.name);}
   }
   b.mark('health',health.join('\n'));

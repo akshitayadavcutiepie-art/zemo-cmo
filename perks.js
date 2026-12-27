@@ -1,3 +1,4 @@
+import {scheduleNotice} from './purge.js';
 const ranks=['Nova','Eclipse','Noble','Mythic','Legend','Hero'];
 export function award(b,id,key,label){
  const k='perk:'+id+':'+key;
@@ -34,7 +35,8 @@ export async function deliver(b,p,now=Date.now()){
    try{
     const member=await b.member(id);
     if(member&&!member.user.bot){
-     await b.post(p.channel,{content:'🎉 Congratulations, <@'+id+'>! You unlocked '+labels+'!\nUse /bot for your private progress and help with missing perks.',allowedMentions:{parse:[],users:[id]}},items[0].key);
+     const msg=await b.post(p.channel,{content:'### 🎉 ZEMO  ┃  Perk unlocked\nCongratulations, <@'+id+'>!\n> '+labels+'\n-# View your progress with /bot  •  This notice clears in 1 hour.',allowedMentions:{parse:[],users:[id]}},items[0].key);
+     scheduleNotice(b,p,msg,now);
     }
     for(const x of items)b.mark(x.key,'done');
     b.mark('perk-error:'+id,'');

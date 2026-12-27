@@ -1,9 +1,11 @@
 import {additions} from './features.js';
 import {commands} from './commands.js';
+import {purgeCommand} from './purge.js';
 
 const active=['election-start','register','ask','help','announce'];
 export const freeCommands=[
   ...additions,
+  purgeCommand,
   ...commands.filter(command=>active.includes(command.name)),
   {type:1,name:'election-alerts',description:'Choose whether Zemo DMs you when voting opens.',
     options:[{type:5,name:'enabled',description:'Send me a direct message when voting starts',required:true}]},
